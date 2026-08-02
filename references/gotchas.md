@@ -3,18 +3,26 @@
 Every entry here was reproduced against libcst 1.9.0, not inferred from docs.
 Read this when output looks wrong or a test fails for a reason you cannot place.
 
-## 1. `-u 3` and bare `-u` crash argparse
+## 1. Space-separated option values break the CLI
 
 ```
 $ ... codemod -x -u 3 mymod.MyCommand src/
 3 is not a valid codemod command
 
+$ ... codemod -x -j 1 mymod.MyCommand src/
+1 is not a valid codemod command
+
 $ ... codemod -x -u mymod.MyCommand src/
 argument -u/--unified-diff: invalid int value: 'mymod.MyCommand'
 ```
 
-`--unified-diff` takes an optional int, so argparse eats the next positional.
-Use the equals form: `--unified-diff=3`.
+The parser has a `COMMAND` positional followed by `PATH [PATH ...]`, so a
+space-separated option value gets claimed as the command. Attach the value
+instead - this applies to every value-taking flag, not only these two:
+
+```
+--unified-diff=3    --jobs=1    -j1
+```
 
 ## 2. `remove_unused_import` silently no-ops on aliased imports
 
@@ -35,9 +43,11 @@ RemoveImportsVisitor.remove_unused_import_by_node(self.context, import_node)
 
 Signature: `remove_unused_import(context, module, obj=None, asname=None)`.
 
-Better still: for a pure module rename, skip both visitors and rewrite the
-`ImportAlias` name in place, as `templates/codemod.py` does. No add, no remove,
-no bookkeeping.
+Better still: for a pure module rename, skip both visitors and rewrite
+`ImportAlias.name` and `ImportFrom.module` in place, as `templates/codemod.py`
+does. No add, no remove, no bookkeeping. Reach for `AddImportsVisitor` only when
+the migration introduces an import that did not exist before; it is idempotent
+and will not duplicate one already present (verified).
 
 ## 3. `AddImportsVisitor` inserts a blank line after the import block
 
@@ -102,7 +112,25 @@ Worth stating because it is easy to assume otherwise: `CodemodTest` builds the
 metadata wrapper for you, so `QualifiedNameProvider` works inside fixtures.
 Alias and shadowing cases are testable without touching a real repo.
 
-## 8. `--no-format` when there is no formatter configured
+## 8. `leave_ImportAlias` never sees a from-import's module
+
+```python
+from requests import get              # module is ImportFrom.module
+from requests.adapters import HTTPAdapter
+import requests as r                  # module is ImportAlias.name
+```
+
+In `from X import y`, the `ImportAlias` is `y`. `X` lives in
+`ImportFrom.module` and is a `Name` when undotted, an `Attribute` when dotted.
+A rename that only handles `ImportAlias` leaves every from-import pointing at
+the old package - and the code still imports cleanly, so nothing fails until
+the old package is uninstalled.
+
+Handle both. For the dotted form, rewrite only the leftmost `Name`
+(`OLD.sub.thing` -> `NEW.sub.thing`); walk down `.value` to find it. See
+`leave_ImportFrom` in `templates/codemod.py`.
+
+## 9. `--no-format` when there is no formatter configured
 
 The runner may try to shell out to a formatter after transforming. Pass
 `--no-format` for a clean signal while iterating, and let the repo's own

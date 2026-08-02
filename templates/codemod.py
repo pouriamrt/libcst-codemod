@@ -31,12 +31,14 @@ class RenameModule(VisitorBasedCodemodCommand):
         # the binding stays `r`, so touching call sites would unbind them.
         #
         # findall (not a manual walk over node.body) so imports nested in
-        # `try:` blocks or function bodies are seen too.
+        # `try:` blocks or function bodies are seen too. It returns CSTNode,
+        # so narrow with isinstance or `imp.names` fails mypy --strict.
+        imports = [n for n in m.findall(node, m.Import()) if isinstance(n, cst.Import)]
         self._rewrite_calls = any(
             isinstance(alias.name, cst.Name)
             and alias.name.value == OLD
             and alias.asname is None
-            for imp in m.findall(node, m.Import())
+            for imp in imports
             for alias in imp.names
         )
 
@@ -45,6 +47,27 @@ class RenameModule(VisitorBasedCodemodCommand):
     ) -> cst.ImportAlias:
         if isinstance(orig.name, cst.Name) and orig.name.value == OLD:
             return updated.with_changes(name=cst.Name(NEW))
+        return updated
+
+    def leave_ImportFrom(
+        self, orig: cst.ImportFrom, updated: cst.ImportFrom
+    ) -> cst.ImportFrom:
+        # `from OLD import x` and `from OLD.sub import x`. The module lives in
+        # ImportFrom.module, NOT in an ImportAlias, so leave_ImportAlias above
+        # never sees it. Miss this and from-imports silently keep pointing at
+        # the old package - a half-migration that still imports.
+        module = updated.module
+        if isinstance(module, cst.Name) and module.value == OLD:
+            return updated.with_changes(module=cst.Name(NEW))
+        if isinstance(module, cst.Attribute):
+            # dotted: rewrite only the leftmost Name (`OLD.sub.x` -> `NEW.sub.x`)
+            root = module
+            while isinstance(root.value, cst.Attribute):
+                root = root.value
+            if isinstance(root.value, cst.Name) and root.value.value == OLD:
+                return updated.with_changes(
+                    module=module.deep_replace(root.value, cst.Name(NEW))
+                )
         return updated
 
     def leave_Attribute(

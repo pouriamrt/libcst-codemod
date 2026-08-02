@@ -50,11 +50,26 @@ class TestRenameModule(CodemodTest):
             "import os\nos.getcwd()\n",
         )
 
+    def test_from_import(self) -> None:
+        # The module sits in ImportFrom.module, not an ImportAlias. Binding
+        # (`get`) is unchanged, so call sites stay put.
+        self.assertCodemod(
+            "from requests import get\nget(u)\n",
+            "from httpx import get\nget(u)\n",
+        )
+
+    def test_from_import_dotted(self) -> None:
+        self.assertCodemod(
+            "from requests.adapters import HTTPAdapter\nHTTPAdapter()\n",
+            "from httpx.adapters import HTTPAdapter\nHTTPAdapter()\n",
+        )
+
     def test_conditional_import_is_half_migrated(self) -> None:
-        # DOCUMENTED LIMITATION, not desired behaviour. The import is renamed
-        # but the `except ImportError` fallback binding is not, so a failed
-        # import leaves `httpx` unbound. Flag these for human review; see
-        # references/gotchas.md #4.
+        # ponytail: known ceiling - fallback bindings are not tracked. The
+        # import is renamed but the `except ImportError` fallback binding is
+        # not, so a failed import leaves `httpx` unbound. Upgrade path: resolve
+        # the fallback assignment's binding too, or (cheaper, what step 0 does)
+        # detect these files and hand them to a human. See gotchas.md #4.
         self.assertCodemod(
             "try:\n    import requests\nexcept ImportError:\n"
             "    requests = None\nrequests.get(u)\n",
