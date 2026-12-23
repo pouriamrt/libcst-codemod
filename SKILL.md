@@ -66,9 +66,11 @@ cases before the transformer exists:
 `templates/test_codemod.py` ships these six plus two more: a dotted
 `from x.sub import y` variant, and `test_conditional_import_is_half_migrated`,
 which pins the step-0 limitation as behaviour so it cannot regress unnoticed.
-Eight tests, all green, before you change a line of the transformer.
+Run the unmodified pair first: all eight should pass.
 
-Run them. They must fail for the right reason before you write any transformer.
+Then change the fixtures to your own migration and run them again. The cases
+your migration changes must fail for the right reason before you edit the
+transformer.
 
 ### 2. Resolve names with metadata, never by string
 
